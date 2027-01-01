@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<title>RS</title>
+<meta name="claude:search" content="App móvil que usa los sensores del teléfono para decir si la persona está caminando, corriendo, en un vehículo o tumbada. Se pulsa Empezar y la pantalla entera cambia de color y de figura según la actividad. Detector de actividad, reconocimiento de movimiento.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#e9e6de">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;700&display=swap">
+<style>
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;color-scheme:light;--bg:#e9e6de;--ink:#16181a;background:var(--bg);color:var(--ink);font:500 17px/1.4 "Barlow Semi Condensed",system-ui,sans-serif;transition:background .35s,color .35s}
+body[data-e=andar]{--bg:#ffc72e}
+body[data-e=correr]{--bg:#ff5b35}
+body[data-e=vehiculo]{--bg:#1266d6;--ink:#fff}
+body[data-e=tumbado]{--bg:#48308f;--ink:#fff}
+main{min-height:100dvh;max-width:560px;margin:auto;padding:20px;display:flex;flex-direction:column;gap:14px}
+header{font-weight:700;font-size:24px}
+#figura{flex:1;min-height:180px;display:grid;place-items:center}
+#figura svg{width:min(78vw,44dvh,360px);height:auto}
+svg{fill:none;stroke:currentColor;stroke-width:16;stroke-linecap:round;stroke-linejoin:round}
+svg .f{fill:currentColor;stroke:none}
+h1{margin:0;font-size:clamp(40px,13vw,56px);line-height:1.05;font-weight:700}
+#nota{margin:0;min-height:2.8em;max-width:42ch}
+button{font:inherit;font-weight:700;font-size:20px;min-height:56px;border:0;border-radius:14px;background:var(--ink);color:var(--bg);cursor:pointer}
+button:focus-visible,summary:focus-visible{outline:3px solid currentColor;outline-offset:3px}
+ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+li{text-align:center;font-size:15px;padding:10px 2px;border-radius:12px;opacity:.55}
+li svg{width:44px;height:44px;display:block;margin:0 auto 4px}
+li[aria-current]{opacity:1;background:var(--ink);color:var(--bg);font-weight:700}
+summary{min-height:44px;line-height:44px;cursor:pointer;font-size:15px}
+pre{margin:0;font:14px/1.5 ui-monospace,monospace;white-space:pre-wrap}
+[hidden]{display:none!important}
+@media(prefers-reduced-motion:reduce){body{transition:none}}
+</style></head><body>
+<main>
+<header>RS</header>
+<div id="figura" aria-hidden="true"></div>
+<div aria-live="polite"><h1 id="titulo">¿Qué estás haciendo?</h1></div>
+<p id="nota">Pulsa Empezar y lleva el móvil contigo, con la pantalla encendida.</p>
+<button id="empezar">Empezar</button>
+<ul id="lista"></ul>
+<details><summary>Datos de los sensores</summary><pre id="datos">Sin datos todavía.</pre></details>
+</main>
+<script src="detector.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const DIBUJO = {
+  andar: '<circle class="f" cx="108" cy="30" r="17"/><path d="M104 64 96 116M104 68 74 88 66 114M104 68 128 92 148 98M96 116 122 142 130 184M96 116 84 150 56 180"/>',
+  correr: '<circle class="f" cx="132" cy="32" r="17"/><path d="M116 62 92 112M116 62 80 62 60 86M116 64 136 92 164 82M92 112 128 126 116 166M92 112 76 146 34 146"/>',
+  vehiculo: '<path d="M26 138V108L48 98 66 62H132L156 98 176 106V138H160M116 138H82M40 138H26M54 98H150M100 64V96"/><circle cx="61" cy="140" r="15"/><circle cx="138" cy="140" r="15"/>',
+  tumbado: '<circle class="f" cx="42" cy="104" r="17"/><path d="M74 118H178M84 112 100 74 84 52M18 148H184"/>',
+  nada: '<circle class="f" cx="100" cy="34" r="17"/><path d="M100 66V120M100 70 74 92 76 122M100 70 126 92 124 122M100 120 86 182M100 120 114 182"/>'
+};
+const svg = k => `<svg viewBox="0 0 200 200">${DIBUJO[k]}</svg>`;
+const NOMBRE = { andar: "Caminando", correr: "Corriendo", vehiculo: "En vehículo", tumbado: "Tumbado" };
+$("lista").innerHTML = Object.keys(NOMBRE).map(k => `<li data-k="${k}">${svg(k)}${NOMBRE[k]}</li>`).join("");
+$("figura").innerHTML = svg("nada");
+
+const det = crearDetector(), ahora = () => performance.now() / 1000;
+let lecturas = 0, reloj = null, gps = "sin usar", avisoGps = "", t0 = 0, actual;
+// Los navegadores de iPhone y iPad dan los ejes con el signo contrario a Android.
+const signo = /iPhone|iPad|Macintosh/.test(navigator.userAgent) ? -1 : 1;
+const suelto = window.top === window;  // false cuando se ve dentro de otra página
+
+function pinta(e) {
+  if (e === actual) return;
+  actual = e;
+  document.body.dataset.e = e || "";
+  $("figura").innerHTML = svg(e || "nada");
+  $("titulo").textContent = NOMBRE[e] || "No lo sé";
+  document.querySelectorAll("#lista li").forEach(li => li.toggleAttribute("aria-current", li.dataset.k === e));
+  document.querySelector("meta[name=theme-color]").content = getComputedStyle(document.body).getPropertyValue("--bg").trim();
+}
+
+function alMover(ev) {
+  const g = ev.accelerationIncludingGravity, a = ev.acceleration, w = ev.rotationRate;
+  if (!g || g.x === null) return;
+  lecturas++;
+  const k = Math.PI / 180;
+  det.push(ahora(), [g.x * signo, g.y * signo, g.z * signo],
+    a && a.x !== null ? [a.x * signo, a.y * signo, a.z * signo] : null,
+    w && w.alpha !== null ? [w.alpha * k, w.beta * k, w.gamma * k] : null);
+}
+
+function paso() {
+  const t = ahora();
+  if (!lecturas) {
+    if (t - t0 > 2.5) parar("Aquí no hay sensores de movimiento",
+      "Abre esta página en el móvil con Chrome, no dentro de la app de Claude.");
+    return;
+  }
+  const e = det.tick(t), d = det.datos();
+  if (t - t0 > 4) {
+    pinta(e);
+    $("nota").textContent = avisoGps;
+  }
+  const n = (v, u) => v == null ? "–" : v.toFixed(2) + " " + u;
+  $("datos").textContent = [
+    "Agitación: " + n(d.agita, "m/s²"), "Ritmo: " + n(d.ritmo, "por segundo"), "Regularidad: " + n(d.regular, ""),
+    "Vibración: " + n(d.vibra, "m/s²"), "Empuje: " + n(d.empuje, "m/s²"), "Giro: " + n(d.giro, "rad/s"),
+    "Inclinación z: " + n(d.z, "m/s²"), "Indicios de vehículo: " + n(d.puntosV, "de 14"),
+    "GPS: " + (d.v == null ? gps : (d.v * 3.6).toFixed(0) + " km/h")].join("\n");
+}
+
+function parar(titulo, nota) {
+  clearInterval(reloj); reloj = null;
+  removeEventListener("devicemotion", alMover);
+  $("titulo").textContent = titulo; $("nota").textContent = nota;
+  $("empezar").hidden = false; $("empezar").textContent = "Empezar";
+}
+
+async function pantallaEncendida() {
+  try { await navigator.wakeLock.request("screen"); } catch {}
+}
+
+async function empezar(pulsado) {
+  if (reloj) return;
+  $("empezar").hidden = true;
+  try { sessionStorage.setItem("rs", "1"); } catch {}
+  if (!suelto && window.claude?.use) {
+    $("titulo").textContent = "Permite el movimiento";
+    $("nota").textContent = "Acepta el aviso para que RS pueda leer los sensores.";
+    try { await (await window.claude.use("permissions"))?.request(["motion"]); } catch {}
+  }
+  try {
+    const pide = window.DeviceMotionEvent?.requestPermission;
+    if (pide && await DeviceMotionEvent.requestPermission() !== "granted") throw 0;
+  } catch {
+    return pulsado ? parar("Falta el permiso", "RS necesita leer el movimiento del móvil. Actívalo en los permisos de la página.")
+      : parar("Todo listo", "Pulsa el botón para empezar a medir.");
+  }
+  lecturas = 0; t0 = ahora(); actual = undefined;
+  addEventListener("devicemotion", alMover);
+  reloj = setInterval(paso, 500);
+  $("titulo").textContent = "Midiendo…"; $("nota").textContent = "";
+  pantallaEncendida();
+  if (suelto && navigator.geolocation) {
+    gps = "buscando señal";
+    navigator.geolocation.watchPosition(
+      p => { gps = "parado o sin velocidad"; avisoGps = ""; det.velocidad(ahora(), p.coords.speed, p.coords.accuracy); },
+      e => { gps = "no disponible"; if (e.code === 1) avisoGps = "Sin permiso de ubicación, el vehículo se detecta peor."; },
+      { enableHighAccuracy: true, maximumAge: 0 });
+  }
+}
+$("empezar").addEventListener("click", () => empezar(true));
+document.addEventListener("visibilitychange", () => { if (!document.hidden && reloj) pantallaEncendida(); });
+// Al aceptar el permiso la página se recarga: sigue donde estaba.
+try { if (sessionStorage.getItem("rs")) empezar(false); } catch {}
+if (suelto && "serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+</script>
+</body></html>
