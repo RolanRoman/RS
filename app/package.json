@@ -1,0 +1,1 @@
+{"name":"rs-app","private":true,"version":"1.0.0","dependencies":{"@capacitor-community/bluetooth-le":"^9.0.0","@capacitor/android":"^9.2.1","@capacitor/core":"^9.2.1","@capacitor/geolocation":"^9.0.1","@capacitor/local-notifications":"^9.0.1","@capgo/capacitor-nfc":"^9.0.2"},"devDependencies":{"@capacitor/cli":"^9.2.1"}}

@@ -33,5 +33,7 @@ for(let t=0;t<150;t+=1/60){const s=cases[seq[Math.floor(t/30)]][0](t);d.push(t,s
 console.log(o.join('  '));
 // GPS: autobús con baches rítmicos a 50 km/h; corredor a 5 m/s
 for(const [n,v,x] of [['andar en mano',14,'vehiculo'],['correr',5,'correr']]){const d=crearDetector();let nt=.5,e;for(let t=0;t<30;t+=1/60){const s=cases[n][0](t);d.push(t,s.g,s.a,s.w);if(t>=nt){nt+=.5;d.velocidad(t,v,10);e=d.tick(t)}}console.log('GPS',n,v,e);bad+=e!==x}
+// Android dice "vehículo": móvil quieto en la mano sí lo es; andando, no
+for(const [n,x] of [['sentado usando','vehiculo'],['andar en mano','andar']]){const d=crearDetector();let nt=.5,e;for(let t=0;t<30;t+=1/60){const s=cases[n][0](t);d.push(t,s.g,s.a,s.w);if(t>=nt){nt+=.5;d.actividad(t,'vehiculo',90);e=d.tick(t)}}console.log('Android',n,e);bad+=e!==x}
 // corte de sensores
 console.log('sin datos ->',d.tick(155));process.exit(bad?1:0)

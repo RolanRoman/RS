@@ -14,7 +14,7 @@ function crearDetector() {
     veloz: 7,                      // m/s (25 km/h): más rápido que alguien corriendo
     tumbadoZ: -3.5                 // m/s²: la pantalla mira hacia abajo
   };
-  let m = [], estado = null, cand = null, desde = 0, puntosV = 0, datos = {}, gps = null;
+  let m = [], estado = null, cand = null, desde = 0, puntosV = 0, datos = {}, gps = null, android = null;
 
   // g = aceleración con gravedad, a = sin gravedad (o null), w = giro en rad/s (o null)
   function push(t, g, a, w) {
@@ -26,6 +26,9 @@ function crearDetector() {
   function velocidad(t, v, precision) {
     if (v !== null && v >= 0 && precision <= 50) gps = { t, v };
   }
+
+  // Lo que cree el reconocimiento de actividad de Android (solo en la app), con su confianza de 0 a 100.
+  function actividad(t, tipo, confianza) { android = { t, tipo, confianza }; }
 
   const media = v => v.reduce((s, x) => s + x, 0) / v.length;
   const desv = v => { const k = media(v); return Math.sqrt(media(v.map(x => (x - k) ** 2))); };
@@ -79,8 +82,11 @@ function crearDetector() {
     const v = gps && t - gps.t < 6 ? gps.v : null;
     const rapido = v !== null && v > C.veloz;
 
+    const google = android && t - android.t < 30 && android.confianza >= 70 ? android.tipo : null;
+
     if (rapido) puntosV += 3;
     else if (camina) puntosV -= 2;
+    else if (google === "vehiculo") puntosV += 1;
     else if (giro > C.giroMax) puntosV -= 0.2;
     else {
       let suma = 0;
@@ -104,6 +110,6 @@ function crearDetector() {
     datos = { agita, ritmo: p.porSeg, regular: p.fuerza, vibra, empuje, giro, z, puntosV, v };
     return estado;
   }
-  return { push, velocidad, tick, datos: () => datos };
+  return { push, velocidad, actividad, tick, datos: () => datos };
 }
 if (typeof module !== "undefined") module.exports = { crearDetector };

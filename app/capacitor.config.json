@@ -1,0 +1,10 @@
+{
+  "appId": "io.github.rolanroman.rs",
+  "appName": "RS",
+  "webDir": "sin-conexion",
+  "backgroundColor": "#e9e6de",
+  "server": {
+    "url": "https://rolanroman.github.io/RS/",
+    "errorPath": "sin-conexion.html"
+  }
+}

@@ -2,7 +2,7 @@
 <html lang="es"><head><meta charset="utf-8">
 <title>RS</title>
 <meta name="claude:search" content="App móvil que usa los sensores del teléfono para decir si la persona está caminando, corriendo, en un vehículo o tumbada. Se pulsa Empezar y la pantalla entera cambia de color y de figura según la actividad. Detector de actividad, reconocimiento de movimiento.">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#e9e6de">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -15,7 +15,7 @@ body[data-e=andar]{--bg:#ffc72e}
 body[data-e=correr]{--bg:#ff5b35}
 body[data-e=vehiculo]{--bg:#1266d6;--ink:#fff}
 body[data-e=tumbado]{--bg:#48308f;--ink:#fff}
-main{min-height:100dvh;max-width:560px;margin:auto;padding:20px;display:flex;flex-direction:column;gap:14px}
+main{min-height:100dvh;max-width:560px;margin:auto;padding:max(20px,env(safe-area-inset-top)) 20px max(20px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:14px}
 header{font-weight:700;font-size:24px}
 #figura{flex:1;min-height:180px;display:grid;place-items:center}
 #figura svg{width:min(78vw,44dvh,360px);height:auto}
@@ -29,6 +29,14 @@ ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(
 li{text-align:center;font-size:15px;padding:10px 2px;border-radius:12px;opacity:.55}
 li svg{width:44px;height:44px;display:block;margin:0 auto 4px}
 li[aria-current]{opacity:1;background:var(--ink);color:var(--bg);font-weight:700}
+#cerca{display:grid;gap:8px}
+#cerca p{margin:0;font-size:15px}
+#cerca button{font-size:17px;min-height:48px;background:none;color:inherit;border:2px solid currentColor}
+#cerca a{color:inherit;font-weight:700;display:inline-block;padding:12px 0}
+#otros{display:block}
+#otros li{display:flex;align-items:center;gap:12px;opacity:1;text-align:left;font-size:17px;padding:8px 12px;margin-top:8px;border:2px solid currentColor}
+#otros svg{width:36px;height:36px;margin:0;flex:none}
+#otros b{display:block}
 summary{min-height:44px;line-height:44px;cursor:pointer;font-size:15px}
 pre{margin:0;font:14px/1.5 ui-monospace,monospace;white-space:pre-wrap}
 [hidden]{display:none!important}
@@ -41,9 +49,15 @@ pre{margin:0;font:14px/1.5 ui-monospace,monospace;white-space:pre-wrap}
 <p id="nota">Pulsa Empezar y lleva el móvil contigo, con la pantalla encendida.</p>
 <button id="empezar">Empezar</button>
 <ul id="lista"></ul>
+<section id="cerca" aria-label="Móviles cerca" hidden>
+<button id="buscar" aria-pressed="false">Ver quién está cerca</button>
+<p id="notaCerca"></p>
+<ul id="otros"></ul>
+</section>
 <details><summary>Datos de los sensores</summary><pre id="datos">Sin datos todavía.</pre></details>
 </main>
 <script src="detector.js"></script>
+<script src="cerca.js"></script>
 <script>
 {
 const $ = id => document.getElementById(id);
@@ -60,14 +74,38 @@ $("lista").innerHTML = Object.keys(NOMBRE).map(k => `<li data-k="${k}">${svg(k)}
 $("figura").innerHTML = svg("nada");
 
 const det = crearDetector(), ahora = () => performance.now() / 1000;
+// Dentro de la app Android, los sensores y la conexión con otros móviles son nativos.
+const nativo = window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins?.RSNativo : null;
 let lecturas = 0, reloj = null, gps = "sin usar", avisoGps = "", t0 = 0, actual;
 // Los navegadores de iPhone y iPad dan los ejes con el signo contrario a Android.
 const signo = /iPhone|iPad|Macintosh/.test(navigator.userAgent) ? -1 : 1;
 const suelto = window.top === window;  // false cuando se ve dentro de otra página
 
+const AVISO = "Los móviles cercanos que también lo activen verán tu actividad, y tú la suya. No se comparte nada más.";
+let faseCerca = "apagado";
+function pintaCerca(c) {
+  faseCerca = c.fase;
+  const activo = c.fase === "abriendo" || c.fase === "activo";
+  $("buscar").textContent = activo ? "Dejar de compartir" : "Ver quién está cerca";
+  $("buscar").setAttribute("aria-pressed", activo);
+  $("notaCerca").textContent = c.fase === "apagado" ? AVISO : c.fase === "fallo" ? c.fallo
+    : c.fase === "abriendo" ? "Encendiendo la búsqueda…"
+    : `Tú eres ${c.yo}.` + (c.lista.length ? "" : " Buscando móviles cerca…");
+  $("otros").replaceChildren(...c.lista.map(o => {
+    const li = document.createElement("li"), t = document.createElement("span"), b = document.createElement("b");
+    li.innerHTML = svg(o.estado || "nada");
+    b.textContent = NOMBRE[o.estado] || "No lo sabe";
+    t.append(b, o.nombre);
+    li.append(t);
+    return li;
+  }));
+}
+const cerca = nativo ? crearCerca({ nativo, alCambiar: pintaCerca }) : null;
+
 function pinta(e) {
   if (e === actual) return;
   actual = e;
+  cerca?.estado(e);
   document.body.dataset.e = e || "";
   $("figura").innerHTML = svg(e || "nada");
   $("titulo").textContent = NOMBRE[e] || "No lo sé";
@@ -85,11 +123,26 @@ function alMover(ev) {
     w && w.alpha !== null ? [w.alpha * k, w.beta * k, w.gamma * k] : null);
 }
 
+// Lecturas nativas: se ajusta su reloj al de la página.
+let desfase = null;
+function alMoverNativo({ datos }) {
+  if (!reloj) return;
+  const d = ahora() - datos[datos.length - 1][0];
+  if (desfase === null || Math.abs(d - desfase) > 1) desfase = d;
+  for (const [t, g, a, w] of datos) { lecturas++; det.push(t + desfase, g, a, w); }
+}
+if (nativo) {
+  nativo.parar();
+  nativo.addListener("sensores", alMoverNativo);
+  nativo.addListener("actividad", a => { google = a; det.actividad(ahora(), a.tipo, a.confianza); });
+}
+let google = null;
+
 function paso() {
   const t = ahora();
   if (!lecturas) {
-    if (t - t0 > 2.5) parar("Aquí no hay sensores de movimiento",
-      "Abre esta página en el móvil con Chrome, no dentro de la app de Claude.");
+    if (t - t0 > 2.5) parar("Aquí no hay sensores de movimiento", nativo ? "Este móvil no está dando lecturas."
+      : "Abre esta página en el móvil con Chrome, no dentro de la app de Claude.");
     return;
   }
   const e = det.tick(t), d = det.datos();
@@ -102,17 +155,21 @@ function paso() {
     "Agitación: " + n(d.agita, "m/s²"), "Ritmo: " + n(d.ritmo, "por segundo"), "Regularidad: " + n(d.regular, ""),
     "Vibración: " + n(d.vibra, "m/s²"), "Empuje: " + n(d.empuje, "m/s²"), "Giro: " + n(d.giro, "rad/s"),
     "Inclinación z: " + n(d.z, "m/s²"), "Indicios de vehículo: " + n(d.puntosV, "de 14"),
-    "GPS: " + (d.v == null ? gps : (d.v * 3.6).toFixed(0) + " km/h")].join("\n");
+    "GPS: " + (d.v == null ? gps : (d.v * 3.6).toFixed(0) + " km/h"),
+    ...(nativo ? ["Android cree: " + (google ? `${google.tipo} (${google.confianza} %)` : "sin datos")] : [])].join("\n");
 }
 
 function parar(titulo, nota) {
   clearInterval(reloj); reloj = null;
   removeEventListener("devicemotion", alMover);
+  cerca?.desactivar(); $("cerca").hidden = true;
+  nativo?.parar();
   $("titulo").textContent = titulo; $("nota").textContent = nota;
   $("empezar").hidden = false; $("empezar").textContent = "Empezar";
 }
 
 async function pantallaEncendida() {
+  if (nativo) return nativo.pantallaEncendida({ activa: true });
   try { await navigator.wakeLock.request("screen"); } catch {}
 }
 
@@ -125,7 +182,13 @@ async function empezar(pulsado) {
     $("nota").textContent = "Acepta el aviso para que RS pueda leer los sensores.";
     try { await (await window.claude.use("permissions"))?.request(["motion"]); } catch {}
   }
-  try {
+  if (nativo) {
+    try {
+      const p = await nativo.permisos({ grupos: ["ubicacion", "actividad"] });
+      await nativo.iniciarSensores();
+      if (p.actividad) nativo.iniciarActividad().catch(e => console.warn("RS actividad:", e));
+    } catch { return parar("No puedo leer los sensores", "Cierra RS, ábrela de nuevo y vuelve a probar."); }
+  } else try {
     const pide = window.DeviceMotionEvent?.requestPermission;
     if (pide && await DeviceMotionEvent.requestPermission() !== "granted") throw 0;
   } catch {
@@ -133,10 +196,11 @@ async function empezar(pulsado) {
       : parar("Todo listo", "Pulsa el botón para empezar a medir.");
   }
   lecturas = 0; t0 = ahora(); actual = undefined;
-  addEventListener("devicemotion", alMover);
+  if (!nativo) addEventListener("devicemotion", alMover);
   reloj = setInterval(paso, 500);
   $("titulo").textContent = "Midiendo…"; $("nota").textContent = "";
   pantallaEncendida();
+  $("cerca").hidden = !suelto || (!nativo && !/Android/.test(navigator.userAgent));
   if (suelto && navigator.geolocation) {
     gps = "buscando señal";
     navigator.geolocation.watchPosition(
@@ -145,11 +209,20 @@ async function empezar(pulsado) {
       { enableHighAccuracy: true, maximumAge: 0 });
   }
 }
+$("notaCerca").textContent = AVISO;
+if (!nativo) {
+  const a = document.createElement("a");
+  a.href = "rs.apk"; a.textContent = "Descargar la app de Android";
+  $("notaCerca").replaceChildren("Para ver quién está cerca hace falta la app, que se instala una sola vez. ", a);
+  $("buscar").hidden = true;
+}
+$("buscar").addEventListener("click", () =>
+  faseCerca === "abriendo" || faseCerca === "activo" ? cerca.desactivar() : cerca.activar());
 $("empezar").addEventListener("click", () => empezar(true));
 document.addEventListener("visibilitychange", () => { if (!document.hidden && reloj) pantallaEncendida(); });
 // Al aceptar el permiso la página se recarga: sigue donde estaba.
 try { if (sessionStorage.getItem("rs")) empezar(false); } catch {}
-if (suelto && "serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+if (suelto && !nativo && "serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 }
 </script>
 </body></html>
